@@ -60,6 +60,12 @@ static void Debug(NSString *msg) {
         [w addSubview:lbl];
     }
     lbl.text = [@"FBMagic: " stringByAppendingString:msg];
+    w.hidden = NO;
+    static NSUInteger gen = 0;
+    NSUInteger my = ++gen;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (my == gen) w.hidden = YES;               // tự ẩn sau 4 giây
+    });
 }
 
 static NSString *Norm(NSString *s) {
@@ -313,10 +319,39 @@ static void Tick(void) {
     Step();
 }
 
+// ===== Chỉ chạy khi có màn hình mới bật lên, không quét ngầm liên tục =====
+static NSTimer *gTimer;
+static CFAbsoluteTime gWatchUntil = 0;
+
+static void StopWatch(void) { [gTimer invalidate]; gTimer = nil; }
+
+// Quét dày trong ~4 giây sau khi có màn mới hiện ra, rồi tự tắt
+static void StartWatch(void) {
+    gWatchUntil = CFAbsoluteTimeGetCurrent() + 4.0;
+    if (gTimer) return;
+    gTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(__unused NSTimer *t) {
+        if (gRunning) return;                       // đang tích thì để Step tự chạy
+        if (CFAbsoluteTimeGetCurrent() > gWatchUntil) { StopWatch(); return; }
+        Tick();
+        if (gRunning) StopWatch();                   // đã thấy màn Thêm nhóm -> dừng quét
+    }];
+}
+
+%hook UIViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    StartWatch();
+}
+- (void)presentViewController:(UIViewController *)vc animated:(BOOL)flag completion:(void (^)(void))completion {
+    %orig;
+    StartWatch();
+}
+- (void)dismissViewControllerAnimated:(BOOL)flag completion:(void (^)(void))completion {
+    %orig;
+    gDone = NO;                                      // đóng màn -> lần mở sau lại tích
+}
+%end
+
 %ctor {
     EnableAutomationAX();
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        Debug(@"đã nạp");
-        [NSTimer scheduledTimerWithTimeInterval:0.7 repeats:YES block:^(__unused NSTimer *t) { Tick(); }];
-    });
 }
