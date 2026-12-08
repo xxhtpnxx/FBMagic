@@ -327,7 +327,7 @@ static void StopWatch(void) { [gTimer invalidate]; gTimer = nil; }
 
 // Quét dày trong ~4 giây sau khi có màn mới hiện ra, rồi tự tắt
 static void StartWatch(void) {
-    gWatchUntil = CFAbsoluteTimeGetCurrent() + 4.0;
+    gWatchUntil = CFAbsoluteTimeGetCurrent() + 6.0;
     if (gTimer) return;
     gTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(__unused NSTimer *t) {
         if (gRunning) return;                       // đang tích thì để Step tự chạy
@@ -336,6 +336,37 @@ static void StartWatch(void) {
         if (gRunning) StopWatch();                   // đã thấy màn Thêm nhóm -> dừng quét
     }];
 }
+
+// Dấu hiệu cố định của màn "Thêm nhóm": ô tìm kiếm có chữ mờ "Tìm kiếm nhóm".
+// Khi ô này xuất hiện trên màn hình thì mới bắt đầu dò.
+static NSString *const kSearchHint = @"Tìm kiếm nhóm";
+
+static BOOL IsGroupSearch(UITextField *tf) {
+    NSString *ph = tf.placeholder ?: tf.attributedPlaceholder.string;
+    return ph.length && [Norm(ph) containsString:Norm(kSearchHint)];
+}
+
+static void CheckField(UITextField *tf) {
+    if (!tf.window || !IsGroupSearch(tf)) return;
+    Debug(@"thấy màn Thêm nhóm");
+    gDone = NO;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ StartWatch(); });
+}
+
+%hook UITextField
+- (void)didMoveToWindow {
+    %orig;
+    CheckField(self);
+}
+- (void)setPlaceholder:(NSString *)p {
+    %orig;
+    CheckField(self);
+}
+- (void)setAttributedPlaceholder:(NSAttributedString *)p {
+    %orig;
+    CheckField(self);
+}
+%end
 
 %hook UIViewController
 - (void)viewDidAppear:(BOOL)animated {
