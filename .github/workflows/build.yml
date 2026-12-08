@@ -10,34 +10,24 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Cài công cụ
+        run: brew install ldid make xz dpkg
+
+      - name: Cài Theos
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq build-essential fakeroot rsync curl perl zip git libxml2 xz-utils
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
 
-      - name: Cài Theos + toolchain + SDK
-        run: |
-          git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
-          mkdir -p "$THEOS/toolchain"
-          curl -fsSL https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz \
-            | tar -xJf - -C "$THEOS/toolchain"
-          git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
-          mv /tmp/sdks/*.sdk "$THEOS/sdks/"
-          ls "$THEOS/sdks"
-          sudo curl -fsSL -o /usr/local/bin/ldid https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64
-          sudo chmod +x /usr/local/bin/ldid
-
       - name: Build bản rootless
-        run: make clean package FINALPACKAGE=1
+        run: gmake clean package FINALPACKAGE=1
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FBMagic-rootless
+          name: FBMagic-debs
           path: packages/*.deb
 
       - name: Tạo Release
