@@ -1,0 +1,42 @@
+name: Build FBMagic
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cài công cụ
+        run: brew install ldid make xz dpkg
+
+      - name: Cài Theos
+        run: |
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+
+      - name: Build bản rootful (unc0ver, checkra1n...)
+        run: gmake clean package FINALPACKAGE=1
+
+      - name: Build bản rootless (Dopamine, palera1n rootless)
+        run: gmake clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FBMagic-debs
+          path: packages/*.deb
+
+      - name: Tạo Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" packages/*.deb \
+            --title "FBMagic build ${{ github.run_number }}" \
+            --notes "Cài file *_iphoneos-arm64.deb cho rootless (Dopamine), *_iphoneos-arm.deb cho rootful."

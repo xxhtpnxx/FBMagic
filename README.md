@@ -13,3 +13,8 @@ make package install
 Jailbreak rootless: bỏ `#` ở dòng `THEOS_PACKAGE_SCHEME = rootless` trong `Makefile`.
 
 Chưa thử trên máy thật. Xem log bằng Console, lọc `[FBMagic]`.
+
+## Tải bản build sẵn
+Mỗi lần push lên `main`, GitHub Actions tự build và đăng file `.deb` ở mục **Releases**:
+- `*_iphoneos-arm64.deb`: jailbreak **rootless** (Dopamine, palera1n rootless)
+- `*_iphoneos-arm.deb`: jailbreak **rootful**
