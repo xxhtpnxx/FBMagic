@@ -13,9 +13,22 @@ static NSArray<NSString *> *GroupList(void) {
         @"CHO THUÊ NHÀ HÀ ĐÔNG - HÀ NỘI",
     ];
 }
-static const int  kPickFirstN = 8;     // >0: tích N nhóm trên cùng (FB cho tối đa 10). 0: tích theo GroupList
-static const BOOL kAutoSave   = YES;   // NO = chỉ tích, bạn tự bấm Lưu
-static const BOOL kShowDebug  = NO;    // hiện dòng trạng thái nhỏ trên màn hình để dò lỗi
+// Cài đặt: chỉnh trong Cài đặt iOS → CopyHTPN → mục FBMagic.
+// SpringBoard chép sang <app>/tmp/CopyHTPN/settings.plist mỗi khi làm mới dữ liệu cho Facebook.
+static NSDictionary *Settings(void) {
+    static NSDictionary *cache; static CFAbsoluteTime at = 0;
+    if (!cache || CFAbsoluteTimeGetCurrent() - at > 5) {
+        cache = [NSDictionary dictionaryWithContentsOfFile:[NSHomeDirectory() stringByAppendingPathComponent:@"tmp/CopyHTPN/settings.plist"]] ?: @{};
+        at = CFAbsoluteTimeGetCurrent();
+    }
+    return cache;
+}
+static id Pref(NSString *k, id def) { id v = Settings()[k]; return v ?: def; }
+#define kPickFirstN   ((int)MIN(MAX([Pref(@"fbmGroupCount", @8) intValue], 1), 10))  // tích N nhóm trên cùng
+#define kAutoSave     ([Pref(@"fbmAutoSave", @YES) boolValue])                       // tự bấm Lưu
+#define kShowDebug    ([Pref(@"fbmShowStatus", @NO) boolValue])                      // thanh trạng thái
+#define kFabEnabled   ([Pref(@"fbmEnabled", @YES) boolValue])                        // nút đũa
+#define kPasteDelay   ([Pref(@"fbmPasteDelay", @3.5) doubleValue])                   // chờ sau lần dán cuối
 static NSString *const kScreenTitle = @"Thêm nhóm";
 static NSString *const kSaveTitle   = @"Lưu";
 static NSString *const kRowMarker   = @"Lần truy cập gần nhất";
@@ -283,8 +296,26 @@ static void Step(void) {
     Finish();
 }
 
+// Nhật ký (MVFBPicker ghi lúc chọn căn): thêm tên các nhóm vừa tích vào lượt gần nhất
+static void LogGroups(void) {
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    NSMutableArray *log = [[ud arrayForKey:@"FBMagicLog"] mutableCopy];
+    NSMutableDictionary *last = [log.lastObject mutableCopy];
+    if (!last || [(NSDate *)last[@"date"] timeIntervalSinceNow] < -180 || [last[@"groups"] count]) return;
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSString *k in gSeen) {
+        if (![gTapped containsObject:k]) continue;
+        NSString *t = [k componentsSeparatedByString:@"|"].firstObject;
+        [names addObject:t.length ? t : k];
+    }
+    last[@"groups"] = names;
+    log[log.count - 1] = last;
+    [ud setObject:log forKey:@"FBMagicLog"];
+}
+
 static void Finish(void) {
     int picked = (int)gTapped.count;
+    LogGroups();
     if (!kAutoSave || picked == 0) {
         Debug([NSString stringWithFormat:@"đã tích %d nhóm", picked]);
         gRunning = NO; return;
@@ -481,14 +512,14 @@ static void OnPicked(CFNotificationCenterRef c, void *o, CFStringRef n, const vo
     dispatch_async(dispatch_get_main_queue(), ^{
         gArmedUntil = CFAbsoluteTimeGetCurrent() + 30;
         Toast(@"đang dán tin…");
-        SchedulePasteSettled(8.0);      // tin chỉ có chữ: không có tín hiệu dán ảnh
+        SchedulePasteSettled(kPasteDelay + 4.5);      // tin chỉ có chữ: không có tín hiệu dán ảnh
     });
 }
 
 static void OnPasted(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef info) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (CFAbsoluteTimeGetCurrent() > gArmedUntil) return;   // dán bình thường, không phải từ nút FBMagic
-        SchedulePasteSettled(3.5);
+        SchedulePasteSettled(kPasteDelay);
     });
 }
 
@@ -496,7 +527,7 @@ static void SetupFab(void) {
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserverForName:UIKeyboardWillShowNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
         CGRect kb = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
-        if (kb.size.height > 100) ShowFab(kb);
+        if (kb.size.height > 100 && kFabEnabled) ShowFab(kb);
     }];
     [nc addObserverForName:UIKeyboardWillHideNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n) {
         HideFab();
