@@ -178,15 +178,20 @@ static int Limit(void) { return kPickFirstN > 0 ? MIN(kPickFirstN, 10) : 10; }
 static NSArray<NSDictionary *> *ScanRows(UIWindow *win) {
     NSMutableArray *all = [NSMutableArray array];
     Walk(win, all, 0);
-    NSString *marker = Norm(kRowMarker);
     NSMutableArray *rows = [NSMutableArray array];
     for (id el in all) {
-        NSString *n = Norm(Label(el));
-        NSRange m = [n rangeOfString:marker];
+        NSString *raw = Label(el);
+        NSRange m = [raw rangeOfString:kRowMarker options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch];
         if (m.location == NSNotFound) continue;
-        NSString *name = [[n substringToIndex:m.location] stringByTrimmingCharactersInSet:
-                          [NSCharacterSet characterSetWithCharactersInString:@" ,.·\n"]];
-        if (!name.length) continue;
+        NSCharacterSet *trim = [NSCharacterSet characterSetWithCharactersInString:@" ,.·\n"];
+        // Khóa nhận diện = tên GIỮ NGUYÊN hoa/thường + dòng "lần truy cập", vì có nhóm trùng tên
+        // chỉ khác hoa/thường (vd "Thuê và Cho Thuê Nhà Hà Đông" / "Thuê và cho thuê nhà Hà Đông")
+        NSString *title = [[raw substringToIndex:m.location] stringByTrimmingCharactersInSet:trim];
+        NSString *sub = [raw substringFromIndex:m.location];
+        NSRange cut = [sub rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@",\n"]];
+        if (cut.location != NSNotFound) sub = [sub substringToIndex:cut.location];
+        if (!title.length) continue;
+        NSString *name = [NSString stringWithFormat:@"%@|%@", title, sub];
         CGRect f = AXFrame(el);
         // chỉ lấy dòng nằm trọn trong vùng nhìn thấy, phía trên nút Lưu
         if (CGRectIsEmpty(f) || f.origin.y < 80 || CGRectGetMaxY(f) > win.bounds.size.height - 110) continue;
@@ -206,6 +211,12 @@ static NSArray<NSDictionary *> *ScanRows(UIWindow *win) {
         CGFloat ya = [a[@"f"] CGRectValue].origin.y, yb = [b[@"f"] CGRectValue].origin.y;
         return ya < yb ? NSOrderedAscending : (ya > yb ? NSOrderedDescending : NSOrderedSame);
     }];
+    NSCountedSet *cnt = [NSCountedSet set];
+    for (NSMutableDictionary *r in rows) {
+        NSString *k = r[@"name"];
+        [cnt addObject:k];
+        if ([cnt countForObject:k] > 1) r[@"name"] = [NSString stringWithFormat:@"%@#%lu", k, (unsigned long)[cnt countForObject:k]];
+    }
     return rows;
 }
 
@@ -214,7 +225,7 @@ static BOOL Wanted(NSString *name) {
         NSUInteger i = [gSeen indexOfObject:name];
         return i != NSNotFound && i < (NSUInteger)Limit();
     }
-    for (NSString *g in GroupList()) if ([name containsString:Norm(g)]) return YES;
+    for (NSString *g in GroupList()) if ([Norm(name) containsString:Norm(g)]) return YES;
     return NO;
 }
 
