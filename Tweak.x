@@ -13,7 +13,7 @@ static NSArray<NSString *> *GroupList(void) {
         @"CHO THUÊ NHÀ HÀ ĐÔNG - HÀ NỘI",
     ];
 }
-static const int  kPickFirstN = 8;     // >0: tích N nhóm đầu danh sách. 0: tích theo GroupList
+static const int  kPickFirstN = 10;    // >0: tích N nhóm đầu danh sách (FB cho tối đa 10). 0: tích theo GroupList
 static const BOOL kAutoSave   = YES;   // NO = chỉ tích, bạn tự bấm Lưu
 static const BOOL kShowDebug  = YES;   // hiện dòng trạng thái nhỏ trên màn hình để dò lỗi
 static NSString *const kScreenTitle = @"Thêm nhóm";
@@ -163,95 +163,143 @@ static UIWindow *KeyWindow(void) {
     return nil;
 }
 
-static BOOL gDone = NO;
+// ===== Quy trình tích: mỗi bước quét lại màn hình rồi mới bấm 1 ô =====
+// (sau mỗi lần tích FB chèn thêm hàng "Chia sẻ lên" làm danh sách bị đẩy xuống,
+//  nên không được dùng vị trí cũ)
 
-static void Tick(void) {
-    UIWindow *win = KeyWindow();
-    if (!win) return;
+static BOOL gRunning = NO, gDone = NO;
+static NSMutableArray<NSString *> *gSeen;     // tên nhóm theo thứ tự trong danh sách
+static NSMutableSet<NSString *> *gTapped;
+static int gScrolls = 0;
 
+static int Limit(void) { return kPickFirstN > 0 ? MIN(kPickFirstN, 10) : 10; }
+
+// Trả về các dòng nhóm đang hiện: [{name, el, f}] xếp từ trên xuống
+static NSArray<NSDictionary *> *ScanRows(UIWindow *win) {
     NSMutableArray *all = [NSMutableArray array];
     Walk(win, all, 0);
-
-    NSString *title = Norm(kScreenTitle), *marker = Norm(kRowMarker);
-    BOOL onScreen = NO;
-    NSUInteger labeled = 0;
-    for (id el in all) {
-        NSString *n = Norm(Label(el));
-        if (n.length) labeled++;
-        if ([n isEqualToString:title]) onScreen = YES;
-    }
-    if (!onScreen) {
-        if (gDone) Debug(@"đang chờ màn Thêm nhóm");
-        gDone = NO;
-        static NSUInteger last;
-        if (labeled != last) { last = labeled; Debug([NSString stringWithFormat:@"chờ màn Thêm nhóm (%lu nhãn)", (unsigned long)labeled]); }
-        return;
-    }
-    if (gDone) return;
-    gDone = YES;
-
-    // Gom các dòng nhóm, gộp phần tử lồng nhau cùng một dòng, giữ phần tử lớn nhất
+    NSString *marker = Norm(kRowMarker);
     NSMutableArray *rows = [NSMutableArray array];
     for (id el in all) {
         NSString *n = Norm(Label(el));
-        if (![n containsString:marker]) continue;
-        if (kPickFirstN == 0) {
-            BOOL want = NO;
-            for (NSString *g in GroupList()) if ([n containsString:Norm(g)]) { want = YES; break; }
-            if (!want) continue;
-        }
+        NSRange m = [n rangeOfString:marker];
+        if (m.location == NSNotFound) continue;
+        NSString *name = [[n substringToIndex:m.location] stringByTrimmingCharactersInSet:
+                          [NSCharacterSet characterSetWithCharactersInString:@" ,.·\n"]];
+        if (!name.length) continue;
         CGRect f = AXFrame(el);
-        if (CGRectIsEmpty(f) || f.origin.y > win.bounds.size.height) continue;
+        // chỉ lấy dòng nằm trọn trong vùng nhìn thấy, phía trên nút Lưu
+        if (CGRectIsEmpty(f) || f.origin.y < 80 || CGRectGetMaxY(f) > win.bounds.size.height - 110) continue;
         BOOL merged = NO;
         for (NSMutableDictionary *r in rows) {
-            CGRect rf = [r[@"f"] CGRectValue];
-            if (fabs(CGRectGetMidY(rf) - CGRectGetMidY(f)) < 20) {
+            if (fabs(CGRectGetMidY([r[@"f"] CGRectValue]) - CGRectGetMidY(f)) < 20) {
+                CGRect rf = [r[@"f"] CGRectValue];
                 if (f.size.width * f.size.height > rf.size.width * rf.size.height) {
-                    r[@"el"] = el; r[@"f"] = [NSValue valueWithCGRect:f];
+                    r[@"el"] = el; r[@"f"] = [NSValue valueWithCGRect:f]; r[@"name"] = name;
                 }
                 merged = YES; break;
             }
         }
-        if (!merged) [rows addObject:[@{@"el": el, @"f": [NSValue valueWithCGRect:f]} mutableCopy]];
+        if (!merged) [rows addObject:[@{@"el": el, @"f": [NSValue valueWithCGRect:f], @"name": name} mutableCopy]];
     }
     [rows sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         CGFloat ya = [a[@"f"] CGRectValue].origin.y, yb = [b[@"f"] CGRectValue].origin.y;
         return ya < yb ? NSOrderedAscending : (ya > yb ? NSOrderedDescending : NSOrderedSame);
     }];
+    return rows;
+}
 
-    int limit = kPickFirstN > 0 ? kPickFirstN : 10;
-    __block int picked = 0;
-    NSArray *todo = [rows subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)limit, rows.count))];
-    Debug([NSString stringWithFormat:@"thấy %lu dòng, đang tích %lu", (unsigned long)rows.count, (unsigned long)todo.count]);
-    if (!todo.count) { gDone = NO; return; }   // chưa dựng xong danh sách -> thử lại lần sau
-
-    // Bấm lần lượt, cách nhau 0.25s cho FB kịp cập nhật
-    [todo enumerateObjectsUsingBlock:^(NSDictionary *r, NSUInteger i, __unused BOOL *stop) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * i * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            id el = r[@"el"];
-            if (IsChecked(el) || Tap(el, win, YES)) picked++;
-            Debug([NSString stringWithFormat:@"đã tích %d/%lu", picked, (unsigned long)todo.count]);
-        });
-    }];
-
-    if (kAutoSave) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((0.25 * todo.count + 0.8) * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            if (picked == 0) { Debug(@"không bấm được ô nào"); return; }
-            NSMutableArray *again = [NSMutableArray array];
-            UIWindow *w = KeyWindow();
-            Walk(w, again, 0);
-            NSString *save = Norm(kSaveTitle);
-            for (id el in again) {
-                if ([Norm(Label(el)) isEqualToString:save]) {
-                    BOOL ok = Tap(el, w, NO);
-                    Debug([NSString stringWithFormat:@"đã tích %d nhóm, Lưu: %@", picked, ok ? @"OK" : @"lỗi"]);
-                    return;
-                }
-            }
-            Debug([NSString stringWithFormat:@"đã tích %d nhóm, không thấy nút Lưu", picked]);
-        });
+static BOOL Wanted(NSString *name) {
+    if (kPickFirstN > 0) {
+        NSUInteger i = [gSeen indexOfObject:name];
+        return i != NSNotFound && i < (NSUInteger)Limit();
     }
+    for (NSString *g in GroupList()) if ([name containsString:Norm(g)]) return YES;
+    return NO;
+}
+
+static UIScrollView *ScrollerFor(UIWindow *win, CGRect rowFrame) {
+    UIView *v = [win hitTest:CGPointMake(CGRectGetMidX(rowFrame), CGRectGetMidY(rowFrame)) withEvent:nil];
+    for (; v; v = v.superview)
+        if ([v isKindOfClass:[UIScrollView class]] && ((UIScrollView *)v).scrollEnabled) return (UIScrollView *)v;
+    return nil;
+}
+
+static void Finish(void);
+
+static void Step(void) {
+    UIWindow *win = KeyWindow();
+    NSArray *rows = win ? ScanRows(win) : @[];
+
+    for (NSDictionary *r in rows) if (![gSeen containsObject:r[@"name"]]) [gSeen addObject:r[@"name"]];
+
+    if ((int)gTapped.count < Limit()) {
+        for (NSDictionary *r in rows) {
+            NSString *name = r[@"name"];
+            if ([gTapped containsObject:name] || !Wanted(name)) continue;
+            [gTapped addObject:name];
+            if (!IsChecked(r[@"el"])) Tap(r[@"el"], win, YES);
+            Debug([NSString stringWithFormat:@"đang tích %lu/%d", (unsigned long)gTapped.count, Limit()]);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ Step(); });
+            return;
+        }
+    }
+
+    // Hết dòng cần tích trên màn hình -> cuộn xuống tìm thêm
+    if ((int)gTapped.count < Limit() && rows.count && gScrolls < 6) {
+        UIScrollView *sv = ScrollerFor(win, [rows.lastObject[@"f"] CGRectValue]);
+        if (sv) {
+            CGFloat maxY = MAX(0, sv.contentSize.height - sv.bounds.size.height + sv.adjustedContentInset.bottom);
+            CGFloat y = MIN(maxY, sv.contentOffset.y + sv.bounds.size.height * 0.5);
+            if (y > sv.contentOffset.y + 1) {
+                gScrolls++;
+                [sv setContentOffset:CGPointMake(sv.contentOffset.x, y) animated:NO];
+                Debug(@"cuộn xuống tìm thêm nhóm");
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ Step(); });
+                return;
+            }
+        }
+    }
+    Finish();
+}
+
+static void Finish(void) {
+    int picked = (int)gTapped.count;
+    if (!kAutoSave || picked == 0) {
+        Debug([NSString stringWithFormat:@"đã tích %d nhóm", picked]);
+        gRunning = NO; return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIWindow *w = KeyWindow();
+        NSMutableArray *all = [NSMutableArray array];
+        Walk(w, all, 0);
+        NSString *save = Norm(kSaveTitle);
+        BOOL ok = NO, found = NO;
+        for (id el in all) if ([Norm(Label(el)) isEqualToString:save]) { found = YES; ok = Tap(el, w, NO); break; }
+        Debug(found ? [NSString stringWithFormat:@"đã tích %d nhóm, Lưu: %@", picked, ok ? @"OK" : @"lỗi"]
+                    : [NSString stringWithFormat:@"đã tích %d nhóm, không thấy nút Lưu", picked]);
+        gRunning = NO;
+    });
+}
+
+static void Tick(void) {
+    if (gRunning) return;
+    UIWindow *win = KeyWindow();
+    if (!win) return;
+    NSMutableArray *all = [NSMutableArray array];
+    Walk(win, all, 0);
+    NSString *title = Norm(kScreenTitle);
+    BOOL onScreen = NO;
+    for (id el in all) if ([Norm(Label(el)) isEqualToString:title]) { onScreen = YES; break; }
+    if (!onScreen) { gDone = NO; return; }
+    if (gDone) return;
+    if (!ScanRows(win).count) return;          // danh sách chưa dựng xong
+    gDone = YES; gRunning = YES;
+    gSeen = [NSMutableArray array];
+    gTapped = [NSMutableSet set];
+    gScrolls = 0;
+    Debug(@"bắt đầu tích");
+    Step();
 }
 
 %ctor {
