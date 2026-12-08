@@ -13,7 +13,7 @@ static NSArray<NSString *> *GroupList(void) {
         @"CHO THUÊ NHÀ HÀ ĐÔNG - HÀ NỘI",
     ];
 }
-static const int  kPickFirstN = 10;    // >0: tích N nhóm đầu danh sách (FB cho tối đa 10). 0: tích theo GroupList
+static const int  kPickFirstN = 8;     // >0: tích N nhóm trên cùng (FB cho tối đa 10). 0: tích theo GroupList
 static const BOOL kAutoSave   = YES;   // NO = chỉ tích, bạn tự bấm Lưu
 static const BOOL kShowDebug  = YES;   // hiện dòng trạng thái nhỏ trên màn hình để dò lỗi
 static NSString *const kScreenTitle = @"Thêm nhóm";
