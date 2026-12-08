@@ -35,7 +35,9 @@ static NSString *const kRowMarker   = @"Lần truy cập gần nhất";
 // ====================
 
 // --- Ép Facebook dựng cây accessibility (nhãn chữ cho từng ô). FB chỉ dựng khi nghĩ VoiceOver đang bật.
+%group FBOnly
 %hookf(BOOL, UIAccessibilityIsVoiceOverRunning) { return YES; }
+%end
 
 static void EnableAutomationAX(void) {
     void *h = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW);
@@ -387,6 +389,7 @@ static void CheckField(UITextField *tf) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ StartWatch(); });
 }
 
+%group FBOnly2
 %hook UITextField
 - (void)didMoveToWindow {
     %orig;
@@ -407,6 +410,7 @@ static void CheckField(UITextField *tf) {
     %orig;
     gDone = NO;                                      // đóng màn -> lần mở sau lại tích
 }
+%end
 %end
 
 // ============================================================================
@@ -538,6 +542,12 @@ static void SetupFab(void) {
 }
 
 %ctor {
-    EnableAutomationAX();
+    // Facebook: tích nhóm + nút đũa đăng tin. Messenger / Zalo: chỉ nút đũa để gửi căn cho khách.
+    BOOL fb = [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.facebook.Facebook"];
+    if (fb) {
+        %init(FBOnly);
+        %init(FBOnly2);
+        EnableAutomationAX();
+    }
     dispatch_async(dispatch_get_main_queue(), ^{ SetupFab(); });
 }
