@@ -481,14 +481,14 @@ static void OnPicked(CFNotificationCenterRef c, void *o, CFStringRef n, const vo
     dispatch_async(dispatch_get_main_queue(), ^{
         gArmedUntil = CFAbsoluteTimeGetCurrent() + 30;
         Toast(@"đang dán tin…");
-        SchedulePasteSettled(5.0);      // tin chỉ có chữ: không có tín hiệu dán ảnh
+        SchedulePasteSettled(8.0);      // tin chỉ có chữ: không có tín hiệu dán ảnh
     });
 }
 
 static void OnPasted(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef info) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (CFAbsoluteTimeGetCurrent() > gArmedUntil) return;   // dán bình thường, không phải từ nút FBMagic
-        SchedulePasteSettled(3.0);
+        SchedulePasteSettled(3.5);
     });
 }
 
