@@ -1,7 +1,7 @@
 Package: com.htpn.fbmagic
 Name: FBMagic
 Version: 0.1.0
-Architecture: iphoneos-arm
+Architecture: iphoneos-arm64
 Description: Tu tich san cac nhom trong man Them nhom cua Facebook
 Maintainer: HTPN
 Author: HTPN

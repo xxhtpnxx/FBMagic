@@ -10,11 +10,9 @@ Tweak cho iOS (jailbreak) tự tích sẵn nhóm trong màn **"Thêm nhóm"** c�
 ```sh
 make package install
 ```
-Jailbreak rootless: bỏ `#` ở dòng `THEOS_PACKAGE_SCHEME = rootless` trong `Makefile`.
+Chỉ build bản **rootless** (Dopamine, palera1n rootless).
 
 Chưa thử trên máy thật. Xem log bằng Console, lọc `[FBMagic]`.
 
 ## Tải bản build sẵn
-Mỗi lần push lên `main`, GitHub Actions tự build và đăng file `.deb` ở mục **Releases**:
-- `*_iphoneos-arm64.deb`: jailbreak **rootless** (Dopamine, palera1n rootless)
-- `*_iphoneos-arm.deb`: jailbreak **rootful**
+Mỗi lần push lên `main`, GitHub Actions tự build và đăng file `.deb` (rootless, `iphoneos-arm64`) ở mục **Releases**.
