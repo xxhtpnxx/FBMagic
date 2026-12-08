@@ -369,14 +369,6 @@ static void CheckField(UITextField *tf) {
 %end
 
 %hook UIViewController
-- (void)viewDidAppear:(BOOL)animated {
-    %orig;
-    StartWatch();
-}
-- (void)presentViewController:(UIViewController *)vc animated:(BOOL)flag completion:(void (^)(void))completion {
-    %orig;
-    StartWatch();
-}
 - (void)dismissViewControllerAnimated:(BOOL)flag completion:(void (^)(void))completion {
     %orig;
     gDone = NO;                                      // đóng màn -> lần mở sau lại tích
