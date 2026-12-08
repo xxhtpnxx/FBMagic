@@ -34,9 +34,12 @@ static void EnableAutomationAX(void) {
 }
 
 // --- Dòng trạng thái để dò lỗi
-static void Debug(NSString *msg) {
+static void ShowBar(NSString *msg, BOOL force);
+static void Debug(NSString *msg) { ShowBar(msg, NO); }
+static void Toast(NSString *msg) { ShowBar(msg, YES); }   // luôn hiện (dùng cho bước tự dán)
+static void ShowBar(NSString *msg, BOOL force) {
     NSLog(@"[FBMagic] %@", msg);
-    if (!kShowDebug) return;
+    if (!kShowDebug && !force) return;
     static UILabel *lbl;
     static UIWindow *w;
     if (!w) {
@@ -375,6 +378,135 @@ static void CheckField(UITextField *tf) {
 }
 %end
 
+// ============================================================================
+// Nút nổi "FB": chọn tin từ CopyHTPN -> dán -> tự mở "Thêm nhóm"
+// ============================================================================
+
+// Nút / ô để mở màn "Thêm nhóm" trong màn soạn bài (so khớp không dấu, chứa là được)
+static NSArray<NSString *> *OpenGroupLabels(void) {
+    return @[ @"Thêm nhóm", @"nhóm khác", @"Chia sẻ lên nhóm", @"Đăng lên nhóm khác", @"Chọn nhóm" ];
+}
+
+static UIWindow *gFabWindow;
+static CFAbsoluteTime gArmedUntil = 0;
+static NSUInteger gPasteGen = 0;
+
+static void OpenGroups(int attempt);
+
+@interface FBMagicFab : NSObject
+@end
+@implementation FBMagicFab
++ (void)tap {
+    [[UIImpactFeedbackGenerator new] impactOccurred];
+    if (!NSClassFromString(@"MVFBPicker")) { Toast(@"chưa cài CopyHTPN bản có FBMagic"); return; }
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"MVFBPickRequest" object:nil];
+}
+@end
+
+static void ShowFab(CGRect kb) {
+    UIWindowScene *scene = nil;
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
+        if ([s isKindOfClass:[UIWindowScene class]]) { scene = (UIWindowScene *)s; break; }
+    if (!scene) return;
+    if (!gFabWindow) {
+        gFabWindow = [[UIWindow alloc] initWithWindowScene:scene];
+        gFabWindow.windowLevel = UIWindowLevelAlert - 1;
+        gFabWindow.backgroundColor = UIColor.clearColor;
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.frame = CGRectMake(0, 0, 44, 44);
+        b.backgroundColor = [UIColor colorWithRed:0.1 green:0.4 blue:0.95 alpha:0.92];
+        b.layer.cornerRadius = 22;
+        b.layer.shadowOpacity = 0.3; b.layer.shadowRadius = 4; b.layer.shadowOffset = CGSizeMake(0, 2);
+        [b setImage:[UIImage systemImageNamed:@"wand.and.stars"] forState:UIControlStateNormal];
+        b.tintColor = UIColor.whiteColor;
+        [b addTarget:[FBMagicFab class] action:@selector(tap) forControlEvents:UIControlEventTouchUpInside];
+        gFabWindow.rootViewController = [UIViewController new];
+        gFabWindow.rootViewController.view.backgroundColor = UIColor.clearColor;
+        [gFabWindow.rootViewController.view addSubview:b];
+    }
+    CGFloat W = scene.coordinateSpace.bounds.size.width;
+    gFabWindow.frame = CGRectMake(W - 56, kb.origin.y - 54, 44, 44);
+    gFabWindow.hidden = NO;
+}
+
+static void HideFab(void) { gFabWindow.hidden = YES; }
+
+static id FindLabel(NSArray *all, NSArray<NSString *> *wants, BOOL exact) {
+    for (id el in all) {
+        NSString *n = Norm(Label(el));
+        if (!n.length || n.length > 80) continue;
+        for (NSString *w in wants) {
+            NSString *nw = Norm(w);
+            if (exact ? [n isEqualToString:nw] : [n containsString:nw]) return el;
+        }
+    }
+    return nil;
+}
+
+static void OpenGroups(int attempt) {
+    UIWindow *win = KeyWindow();
+    if (!win) return;
+    NSMutableArray *all = [NSMutableArray array];
+    Walk(win, all, 0);
+
+    // Đang ở màn "Thêm văn bản" -> bấm Xong để về màn soạn bài
+    if (FindLabel(all, @[ @"Thêm văn bản" ], YES)) {
+        id done = FindLabel(all, @[ @"Xong" ], YES);
+        if (done && attempt < 6) {
+            Tap(done, win, NO);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ OpenGroups(attempt + 1); });
+            return;
+        }
+    }
+    id btn = FindLabel(all, OpenGroupLabels(), NO);
+    if (btn && Tap(btn, win, NO)) { Toast(@"đã dán, đang mở Thêm nhóm"); return; }   // UITextField hook lo phần tích
+    if (attempt < 4) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ OpenGroups(attempt + 1); });
+        return;
+    }
+    Toast(@"đã dán, nhưng không thấy nút mở Thêm nhóm");
+}
+
+// Sau lần dán cuối 3 giây (chữ rồi ảnh) mới mở Thêm nhóm
+static void SchedulePasteSettled(double delay) {
+    NSUInteger my = ++gPasteGen;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (my != gPasteGen || CFAbsoluteTimeGetCurrent() > gArmedUntil) return;
+        gArmedUntil = 0;
+        OpenGroups(0);
+    });
+}
+
+static void OnPicked(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef info) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        gArmedUntil = CFAbsoluteTimeGetCurrent() + 30;
+        Toast(@"đang dán tin…");
+        SchedulePasteSettled(5.0);      // tin chỉ có chữ: không có tín hiệu dán ảnh
+    });
+}
+
+static void OnPasted(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef info) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (CFAbsoluteTimeGetCurrent() > gArmedUntil) return;   // dán bình thường, không phải từ nút FBMagic
+        SchedulePasteSettled(3.0);
+    });
+}
+
+static void SetupFab(void) {
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserverForName:UIKeyboardWillShowNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+        CGRect kb = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+        if (kb.size.height > 100) ShowFab(kb);
+    }];
+    [nc addObserverForName:UIKeyboardWillHideNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n) {
+        HideFab();
+    }];
+    CFNotificationCenterRef dc = CFNotificationCenterGetDarwinNotifyCenter();
+    CFNotificationCenterAddObserver(dc, NULL, OnPicked, CFSTR("com.htpn.fbmagic/picked"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(dc, NULL, OnPasted, CFSTR("com.htpn.copyhtpn/paste"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+}
+
 %ctor {
     EnableAutomationAX();
+    dispatch_async(dispatch_get_main_queue(), ^{ SetupFab(); });
 }
