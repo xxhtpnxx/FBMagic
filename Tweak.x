@@ -15,7 +15,7 @@ static NSArray<NSString *> *GroupList(void) {
 }
 static const int  kPickFirstN = 8;     // >0: tích N nhóm trên cùng (FB cho tối đa 10). 0: tích theo GroupList
 static const BOOL kAutoSave   = YES;   // NO = chỉ tích, bạn tự bấm Lưu
-static const BOOL kShowDebug  = YES;   // hiện dòng trạng thái nhỏ trên màn hình để dò lỗi
+static const BOOL kShowDebug  = NO;    // hiện dòng trạng thái nhỏ trên màn hình để dò lỗi
 static NSString *const kScreenTitle = @"Thêm nhóm";
 static NSString *const kSaveTitle   = @"Lưu";
 static NSString *const kRowMarker   = @"Lần truy cập gần nhất";
