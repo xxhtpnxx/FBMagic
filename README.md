@@ -1,4 +1,4 @@
-# FBAutoTick
+# FBMagic
 
 Tweak cho iOS (jailbreak) tự tích sẵn nhóm trong màn **"Thêm nhóm"** của app Facebook và bấm **Lưu**.
 
@@ -12,4 +12,4 @@ make package install
 ```
 Jailbreak rootless: bỏ `#` ở dòng `THEOS_PACKAGE_SCHEME = rootless` trong `Makefile`.
 
-Chưa thử trên máy thật. Xem log bằng Console, lọc `[FBAutoTick]`.
+Chưa thử trên máy thật. Xem log bằng Console, lọc `[FBMagic]`.

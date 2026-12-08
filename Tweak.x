@@ -1,4 +1,4 @@
-// FBAutoTick - tự tích sẵn các nhóm trong màn "Thêm nhóm" của app Facebook
+// FBMagic - tự tích sẵn các nhóm trong màn "Thêm nhóm" của app Facebook
 // Bạn vẫn tự mở màn chia sẻ; tweak chỉ bấm hộ các ô và nút Lưu (tối đa 10 nhóm như FB cho phép).
 
 #import <UIKit/UIKit.h>
@@ -122,7 +122,7 @@ static void Tick(void) {
             id el = r[@"el"];
             if (IsChecked(el) || Tap(el)) picked++;
         }
-        NSLog(@"[FBAutoTick] thấy %lu dòng nhóm", (unsigned long)rows.count);
+        NSLog(@"[FBMagic] thấy %lu dòng nhóm", (unsigned long)rows.count);
     } else {
         NSArray *wanted = GroupList();
         for (id el in all) {
@@ -137,7 +137,7 @@ static void Tick(void) {
             }
         }
     }
-    NSLog(@"[FBAutoTick] đã tích %d nhóm", picked);
+    NSLog(@"[FBMagic] đã tích %d nhóm", picked);
 
     if (kAutoSave && picked > 0) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),

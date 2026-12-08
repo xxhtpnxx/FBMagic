@@ -5,7 +5,7 @@ INSTALL_TARGET_PROCESSES = Facebook
 # THEOS_PACKAGE_SCHEME = rootless
 
 include $(THEOS)/makefiles/common.mk
-TWEAK_NAME = FBAutoTick
-FBAutoTick_FILES = Tweak.x
-FBAutoTick_CFLAGS = -fobjc-arc
+TWEAK_NAME = FBMagic
+FBMagic_FILES = Tweak.x
+FBMagic_CFLAGS = -fobjc-arc
 include $(THEOS_MAKE_PATH)/tweak.mk
