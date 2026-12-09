@@ -430,7 +430,24 @@ static void OpenGroups(int attempt);
 
 @interface FBMagicFab : NSObject
 @end
+
+// Kéo cây đũa để đổi chỗ. Lưu vị trí: x và khoảng cách so với mép trên bàn phím.
+static CGRect gLastKB;
+static NSString *const kFabPosKey = @"FBMagicFabPos";
+
 @implementation FBMagicFab
++ (void)pan:(UIPanGestureRecognizer *)g {
+    UIWindow *w = g.view.window;
+    CGRect screen = w.windowScene.coordinateSpace.bounds;
+    // vị trí ngón tay trên màn hình (cửa sổ đang di chuyển nên không dùng toạ độ trong cửa sổ)
+    CGPoint c = [w convertPoint:[g locationInView:w] toCoordinateSpace:w.windowScene.coordinateSpace];
+    c.x = MIN(MAX(c.x, 26), screen.size.width - 26);
+    c.y = MIN(MAX(c.y, 60), (gLastKB.size.height > 0 ? gLastKB.origin.y : screen.size.height) - 26);
+    w.center = c;
+    if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
+        [NSUserDefaults.standardUserDefaults setObject:@{ @"x": @(c.x), @"dy": @(c.y - gLastKB.origin.y) } forKey:kFabPosKey];
+    }
+}
 + (void)tap {
     [[UIImpactFeedbackGenerator new] impactOccurred];
     if (!NSClassFromString(@"MVFBPicker")) { Toast(@"chưa cài CopyHTPN bản có FBMagic"); return; }
@@ -455,12 +472,19 @@ static void ShowFab(CGRect kb) {
         [b setImage:[UIImage systemImageNamed:@"wand.and.stars"] forState:UIControlStateNormal];
         b.tintColor = UIColor.whiteColor;
         [b addTarget:[FBMagicFab class] action:@selector(tap) forControlEvents:UIControlEventTouchUpInside];
+        [b addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:[FBMagicFab class] action:@selector(pan:)]];
         gFabWindow.rootViewController = [UIViewController new];
         gFabWindow.rootViewController.view.backgroundColor = UIColor.clearColor;
         [gFabWindow.rootViewController.view addSubview:b];
     }
+    gLastKB = kb;
     CGFloat W = scene.coordinateSpace.bounds.size.width;
-    gFabWindow.frame = CGRectMake(W - 56, kb.origin.y - 54, 44, 44);
+    NSDictionary *pos = [NSUserDefaults.standardUserDefaults dictionaryForKey:kFabPosKey];
+    CGPoint c = pos ? CGPointMake([pos[@"x"] doubleValue], kb.origin.y + [pos[@"dy"] doubleValue])
+                    : CGPointMake(W - 34, kb.origin.y - 32);
+    c.x = MIN(MAX(c.x, 26), W - 26);
+    c.y = MIN(MAX(c.y, 60), kb.origin.y - 26);
+    gFabWindow.frame = CGRectMake(c.x - 22, c.y - 22, 44, 44);
     gFabWindow.hidden = NO;
 }
 
