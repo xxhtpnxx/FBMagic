@@ -456,10 +456,14 @@ static NSString *const kFabPosKey = @"FBMagicFabPos";
 @end
 
 static void ShowFab(CGRect kb) {
-    UIWindowScene *scene = nil;
-    for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
-        if ([s isKindOfClass:[UIWindowScene class]]) { scene = (UIWindowScene *)s; break; }
+    UIWindowScene *scene = nil;                                   // ưu tiên cảnh đang hiện trên màn hình
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
+        if (![s isKindOfClass:[UIWindowScene class]]) continue;
+        if (!scene || s.activationState == UISceneActivationStateForegroundActive) scene = (UIWindowScene *)s;
+        if (s.activationState == UISceneActivationStateForegroundActive) break;
+    }
     if (!scene) return;
+    if (gFabWindow && gFabWindow.windowScene != scene) { gFabWindow.hidden = YES; gFabWindow = nil; }   // cửa sổ cũ mất cảnh -> tạo lại
     if (!gFabWindow) {
         gFabWindow = [[UIWindow alloc] initWithWindowScene:scene];
         gFabWindow.windowLevel = UIWindowLevelAlert - 1;
@@ -553,13 +557,18 @@ static void OnPasted(CFNotificationCenterRef c, void *o, CFStringRef n, const vo
 
 static void SetupFab(void) {
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
-    [nc addObserverForName:UIKeyboardWillShowNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+    // Theo dõi mọi thay đổi bàn phím (không chỉ "hiện"/"ẩn"): khi đăng xong rồi mở bài mới, Facebook
+    // có thể đổi bàn phím mà không báo "hiện", hoặc báo "ẩn" của màn cũ sau "hiện" của màn mới.
+    void (^update)(NSNotification *) = ^(NSNotification *n) {
         CGRect kb = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
-        if (kb.size.height > 100 && kFabEnabled) ShowFab(kb);
-    }];
-    [nc addObserverForName:UIKeyboardWillHideNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n) {
-        HideFab();
-    }];
+        CGFloat H = UIScreen.mainScreen.bounds.size.height;
+        BOOL visible = kb.size.height > 100 && kb.origin.y < H - 50;
+        if (visible && kFabEnabled) ShowFab(kb); else HideFab();
+    };
+    for (NSString *name in @[ UIKeyboardWillShowNotification, UIKeyboardDidShowNotification,
+                              UIKeyboardWillChangeFrameNotification, UIKeyboardDidChangeFrameNotification,
+                              UIKeyboardWillHideNotification, UIKeyboardDidHideNotification ])
+        [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:update];
     CFNotificationCenterRef dc = CFNotificationCenterGetDarwinNotifyCenter();
     CFNotificationCenterAddObserver(dc, NULL, OnPicked, CFSTR("com.htpn.fbmagic/picked"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     CFNotificationCenterAddObserver(dc, NULL, OnPasted, CFSTR("com.htpn.copyhtpn/paste"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
