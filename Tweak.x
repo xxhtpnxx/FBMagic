@@ -431,6 +431,13 @@ static void OpenGroups(int attempt);
 @interface FBMagicFab : NSObject
 @end
 
+// Cửa sổ chứa cây đũa không bao giờ "giành" bàn phím / quyền chính của Facebook
+@interface FBMagicFabWindow : UIWindow
+@end
+@implementation FBMagicFabWindow
+- (BOOL)canBecomeKeyWindow { return NO; }
+@end
+
 // Kéo cây đũa để đổi chỗ. Lưu vị trí: x và khoảng cách so với mép trên bàn phím.
 static CGRect gLastKB;
 static NSString *const kFabPosKey = @"FBMagicFabPos";
@@ -465,7 +472,7 @@ static void ShowFab(CGRect kb) {
     if (!scene) return;
     if (gFabWindow && gFabWindow.windowScene != scene) { gFabWindow.hidden = YES; gFabWindow = nil; }   // cửa sổ cũ mất cảnh -> tạo lại
     if (!gFabWindow) {
-        gFabWindow = [[UIWindow alloc] initWithWindowScene:scene];
+        gFabWindow = [[FBMagicFabWindow alloc] initWithWindowScene:scene];
         gFabWindow.windowLevel = UIWindowLevelAlert - 1;
         gFabWindow.backgroundColor = UIColor.clearColor;
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -555,19 +562,53 @@ static void OnPasted(CFNotificationCenterRef c, void *o, CFStringRef n, const vo
     });
 }
 
+// ---- Kiểm tra thật: có ô nhập chữ đang được chọn (bàn phím đang dùng) không ----
+static CGRect gKBFrame;
+static __weak UIResponder *gFirstResponder;
+static NSUInteger gFabCheckGen = 0;
+
+@interface UIResponder (FBMagicFR)
+- (void)fbm_findFR:(id)sender;
+@end
+@implementation UIResponder (FBMagicFR)
+- (void)fbm_findFR:(id)sender { gFirstResponder = self; }
+@end
+
+static void FabCheck(void) {
+    gFirstResponder = nil;
+    [[UIApplication sharedApplication] sendAction:@selector(fbm_findFR:) to:nil from:nil forEvent:nil];
+    UIResponder *fr = gFirstResponder;
+    BOOL typing = fr && [fr conformsToProtocol:@protocol(UITextInput)] &&
+                  (![fr isKindOfClass:UIView.class] || ((UIView *)fr).window != gFabWindow);
+    if (typing && gKBFrame.size.height > 100 && kFabEnabled) ShowFab(gKBFrame);
+    else HideFab();
+}
+
+static void ScheduleFabCheck(void) {
+    NSUInteger my = ++gFabCheckGen;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (my == gFabCheckGen) FabCheck();
+    });
+}
+
 static void SetupFab(void) {
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
-    // Theo dõi mọi thay đổi bàn phím (không chỉ "hiện"/"ẩn"): khi đăng xong rồi mở bài mới, Facebook
-    // có thể đổi bàn phím mà không báo "hiện", hoặc báo "ẩn" của màn cũ sau "hiện" của màn mới.
+    // Không tin vào từng thông báo bàn phím (Facebook có thể báo "ẩn" của màn cũ sau "hiện" của màn mới).
+    // Mỗi khi có thay đổi, chờ 0,4 giây rồi kiểm tra trạng thái thật: đang có ô nhập chữ được chọn không.
     void (^update)(NSNotification *) = ^(NSNotification *n) {
-        CGRect kb = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
-        CGFloat H = UIScreen.mainScreen.bounds.size.height;
-        BOOL visible = kb.size.height > 100 && kb.origin.y < H - 50;
-        if (visible && kFabEnabled) ShowFab(kb); else HideFab();
+        NSValue *v = n.userInfo[UIKeyboardFrameEndUserInfoKey];
+        if (v) {
+            CGRect kb = v.CGRectValue;
+            if (kb.size.height > 100 && kb.origin.y < UIScreen.mainScreen.bounds.size.height - 50) gKBFrame = kb;
+        }
+        ScheduleFabCheck();
     };
     for (NSString *name in @[ UIKeyboardWillShowNotification, UIKeyboardDidShowNotification,
                               UIKeyboardWillChangeFrameNotification, UIKeyboardDidChangeFrameNotification,
-                              UIKeyboardWillHideNotification, UIKeyboardDidHideNotification ])
+                              UIKeyboardWillHideNotification, UIKeyboardDidHideNotification,
+                              UITextViewTextDidBeginEditingNotification, UITextFieldTextDidBeginEditingNotification,
+                              UITextViewTextDidEndEditingNotification, UITextFieldTextDidEndEditingNotification,
+                              UIWindowDidBecomeKeyNotification, UIApplicationDidBecomeActiveNotification ])
         [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:update];
     CFNotificationCenterRef dc = CFNotificationCenterGetDarwinNotifyCenter();
     CFNotificationCenterAddObserver(dc, NULL, OnPicked, CFSTR("com.htpn.fbmagic/picked"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
