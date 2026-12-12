@@ -51,7 +51,8 @@ static void EnableAutomationAX(void) {
 // --- Dòng trạng thái để dò lỗi
 static void ShowBar(NSString *msg, BOOL force);
 static void Debug(NSString *msg) { ShowBar(msg, NO); }
-static void Toast(NSString *msg) { ShowBar(msg, YES); }   // luôn hiện (dùng cho bước tự dán)
+static void Toast(NSString *msg) { ShowBar(msg, NO); }     // bước tự dán: chỉ hiện khi bật "Hiện chữ trạng thái" (Cài đặt CopyHTPN › Facebook)
+static void ToastErr(NSString *msg) { ShowBar(msg, YES); } // lỗi: luôn hiện
 static void ShowBar(NSString *msg, BOOL force) {
     NSLog(@"[FBMagic] %@", msg);
     if (!kShowDebug && !force) return;
@@ -457,7 +458,7 @@ static NSString *const kFabPosKey = @"FBMagicFabPos";
 }
 + (void)tap {
     [[UIImpactFeedbackGenerator new] impactOccurred];
-    if (!NSClassFromString(@"MVFBPicker")) { Toast(@"chưa cài CopyHTPN bản có FBMagic"); return; }
+    if (!NSClassFromString(@"MVFBPicker")) { ToastErr(@"chưa cài CopyHTPN bản có FBMagic"); return; }
     [[NSNotificationCenter defaultCenter] postNotificationName:@"MVFBPickRequest" object:nil];
 }
 @end
@@ -534,7 +535,7 @@ static void OpenGroups(int attempt) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ OpenGroups(attempt + 1); });
         return;
     }
-    Toast(@"đã dán, nhưng không thấy nút mở Thêm nhóm");
+    ToastErr(@"đã dán, nhưng không thấy nút mở Thêm nhóm");
 }
 
 // Sau lần dán cuối 3 giây (chữ rồi ảnh) mới mở Thêm nhóm
