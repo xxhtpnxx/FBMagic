@@ -41,7 +41,22 @@ static NSString *const kRowMarker   = @"Lần truy cập gần nhất";
 
 // --- Ép Facebook dựng cây accessibility (nhãn chữ cho từng ô). FB chỉ dựng khi nghĩ VoiceOver đang bật.
 %group FBOnly
-%hookf(BOOL, UIAccessibilityIsVoiceOverRunning) { return YES; }
+// Tiết kiệm pin (cài đặt fbmSaveBattery): chỉ giả VoiceOver khi đang soạn bài / dùng cây đũa / lượt đăng.
+static BOOL gVOOn = YES;
+static CFAbsoluteTime gVOUntil = 0;
+static BOOL VOSaveMode(void) {
+    static BOOL save = NO; static CFAbsoluteTime at = 0;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - at > 5) { at = now; save = [Pref(@"fbmSaveBattery", @NO) boolValue]; }
+    return save;
+}
+static void VOKeepAlive(void) {
+    gVOUntil = CFAbsoluteTimeGetCurrent() + 60;
+    if (gVOOn) return;
+    gVOOn = YES;
+    [[NSNotificationCenter defaultCenter] postNotificationName:UIAccessibilityVoiceOverStatusDidChangeNotification object:nil];
+}
+%hookf(BOOL, UIAccessibilityIsVoiceOverRunning) { return !VOSaveMode() || gVOOn; }
 %end
 
 static void EnableAutomationAX(void) {
@@ -414,6 +429,17 @@ static void CheckField(UITextField *tf) {
 %end
 
 %hook UIViewController
+// Màn soạn bài / chọn nhóm của Facebook sắp dựng: bật giả VoiceOver TRƯỚC khi nó vẽ (chế độ tiết kiệm pin)
+- (instancetype)initWithNibName:(NSString *)n bundle:(NSBundle *)b {
+    if (VOSaveMode()) {
+        NSString *c = NSStringFromClass(object_getClass(self)).lowercaseString;
+        if ([c containsString:@"compos"] || [c containsString:@"publish"] || [c containsString:@"groupselect"] || [c containsString:@"multigroup"]) {
+            VOKeepAlive();
+            Debug([@"màn: " stringByAppendingString:NSStringFromClass(object_getClass(self))]);
+        }
+    }
+    return %orig;
+}
 - (void)dismissViewControllerAnimated:(BOOL)flag completion:(void (^)(void))completion {
     %orig;
     gDone = NO;                                      // đóng màn -> lần mở sau lại tích
@@ -472,6 +498,7 @@ static NSString *const kFabPosKey = @"FBMagicFabPos";
 }
 
 + (void)tap {
+    VOKeepAlive();
     [[UIImpactFeedbackGenerator new] impactOccurred];
     if (!NSClassFromString(@"MVFBPicker")) { ToastErr(@"chưa cài CopyHTPN bản có FBMagic"); return; }
     [[NSNotificationCenter defaultCenter] postNotificationName:@"MVFBPickRequest" object:nil];
@@ -599,6 +626,7 @@ static void FabCheck(void) {
     UIResponder *fr = gFirstResponder;
     BOOL typing = fr && [fr conformsToProtocol:@protocol(UITextInput)] &&
                   (![fr isKindOfClass:UIView.class] || ((UIView *)fr).window != gFabWindow);
+    if (typing) VOKeepAlive();                                      // đang gõ: có thể đang soạn bài
     if (typing && gKBFrame.size.height > 100 && kFabEnabled) ShowFab(gKBFrame);
     else HideFab();
 }
@@ -757,6 +785,7 @@ static void BatchOpen(int attempt, NSUInteger gen) {
 }
 
 static void BatchBegin(void) {
+    VOKeepAlive();
     [gBTimer invalidate]; gBTimer = nil;
     gB = BOpening;
     BatchOpen(0, ++gBGen);
@@ -878,6 +907,16 @@ static void BatchMaybePrompt(void) {
 }
 
 static void SetupBatch(void) {
+    // tiết kiệm pin: hết việc 60 giây (không gõ, không lượt đăng, không đang tích) thì tắt giả VoiceOver
+    if (VOSaveMode()) gVOOn = NO;
+    [NSTimer scheduledTimerWithTimeInterval:15 repeats:YES block:^(NSTimer *t) {
+        if (!VOSaveMode()) { gVOOn = YES; return; }
+        if (gB != BIdle || gRunning) { gVOUntil = CFAbsoluteTimeGetCurrent() + 60; return; }
+        if (gVOOn && CFAbsoluteTimeGetCurrent() > gVOUntil) {
+            gVOOn = NO;
+            [[NSNotificationCenter defaultCenter] postNotificationName:UIAccessibilityVoiceOverStatusDidChangeNotification object:nil];
+        }
+    }];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserverForName:@"FBMBatchState" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { BatchState(n); }];
     [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
