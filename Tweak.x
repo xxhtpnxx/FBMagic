@@ -680,13 +680,14 @@ static void BatchBegin(void);
 @interface FBMBatchUI : NSObject
 @end
 @implementation FBMBatchUI
+static void BatchSaved(void);
 + (void)go:(UIButton *)b {
     switch (b.tag) {
         case 1: [gBTimer invalidate]; gBTimer = nil;                                // Tiếp
             if (gB == BWaitPost) { gB = BResting; gBPosted++; [[NSNotificationCenter defaultCenter] postNotificationName:@"MVFBBatchPosted" object:nil]; }
             else if (gB == BResting) BatchBegin();
             else if (gB == BOpening) { gB = BPasting; [[NSNotificationCenter defaultCenter] postNotificationName:@"MVFBBatchPasteNext" object:nil]; }
-            else if (gB == BPasting) { gB = BWaitPost; }
+            else if (gB == BPasting) BatchSaved();                                  // tích nhóm tay xong: chờ bạn bấm Đăng
             break;
         case 2: [gBTimer invalidate]; gBTimer = nil; gB = BResting;                 // Bỏ qua căn
             [[NSNotificationCenter defaultCenter] postNotificationName:@"MVFBBatchSkip" object:nil]; break;
@@ -758,6 +759,30 @@ static void BatchBar(NSString *msg, NSArray<NSNumber *> *buttons, NSString *next
 
 static void BatchHide(void) { gBWin.hidden = YES; }
 
+// ô nhập chữ thật trong màn soạn (UITextView / ô tự vẽ của Facebook có UITextInput)
+static UIView *FindEditable(UIView *v) {
+    if (v.hidden || v.alpha < 0.05) return nil;
+    if ([v conformsToProtocol:@protocol(UITextInput)] && v.canBecomeFirstResponder && v.bounds.size.height > 20) {
+        BOOL ok = YES;
+        if ([v isKindOfClass:UITextView.class]) ok = ((UITextView *)v).editable;
+        if ([v isKindOfClass:UITextField.class]) ok = ((UITextField *)v).enabled && ![((UITextField *)v).placeholder containsString:@"Tìm"];
+        if (ok) return v;
+    }
+    for (UIView *c in v.subviews) { UIView *r = FindEditable(c); if (r) return r; }
+    return nil;
+}
+// chạm thật (hit-test) vào giữa phần tử: dùng khi accessibilityActivate không đặt được con trỏ
+static void TapPoint(id el, UIWindow *win) {
+    CGRect f = [el accessibilityFrame];
+    if (CGRectIsEmpty(f)) return;
+    CGPoint p = [win convertPoint:CGPointMake(CGRectGetMidX(f), CGRectGetMidY(f)) fromWindow:nil];
+    UIView *hit = [win hitTest:p withEvent:nil];
+    for (UIView *x = hit; x; x = x.superview) {
+        if ([x conformsToProtocol:@protocol(UITextInput)] && x.canBecomeFirstResponder) { [x becomeFirstResponder]; return; }
+    }
+    @try { [el accessibilityActivate]; } @catch (__unused id e) {}
+}
+
 // Tìm ô "viết bài" trên trang nhóm rồi chạm vào; đã có ô đang gõ thì dán luôn
 static void BatchOpen(int attempt, NSUInteger gen) {
     if (gen != gBGen || gB != BOpening) return;
@@ -777,11 +802,23 @@ static void BatchOpen(int attempt, NSUInteger gen) {
         });
         return;
     }
-    id entry = FindLabel(all, @[ @"Bạn viết gì đi", @"Viết gì đó", @"Tạo bài viết công khai", @"Bạn đang nghĩ gì" ], NO);
-    if (entry && attempt < 8) Tap(entry, win, NO);
-    if (attempt >= 8) { BatchBar(@"không mở được ô viết bài. Mở tay, chạm vào ô nội dung rồi bấm Tiếp", @[@0, @2, @3], nil); return; }
-    BatchBar(@"đang mở ô viết bài…", @[@2, @3], nil);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ BatchOpen(attempt + 1, gen); });
+    // Màn soạn bài đã mở (có "Thêm nhóm" / nút "Đăng") mà ô nội dung chưa nhận bàn phím: đặt con trỏ vào ô
+    BOOL composer = FindLabel(all, @[ @"Thêm nhóm" ], NO) || FindLabel(all, @[ @"Đăng" ], YES);
+    if (composer && win) {
+        UIView *tv = FindEditable(win);
+        if (tv) { [tv becomeFirstResponder]; }
+        else {
+            id ph = FindLabel(all, @[ @"Tạo bài viết công khai", @"Bạn đang nghĩ gì", @"Bạn viết gì đi", @"Viết gì đó" ], NO);
+            if (ph) TapPoint(ph, win);
+        }
+    } else if (attempt < 8) {
+        id entry = FindLabel(all, @[ @"Bạn viết gì đi", @"Viết gì đó", @"Tạo bài viết công khai", @"Bạn đang nghĩ gì" ], NO);
+        if (entry) Tap(entry, win, NO);
+    }
+    // không bỏ cuộc: bạn chạm tay vào ô nội dung lúc nào thì dán lúc đó (tối đa ~3 phút)
+    if (attempt >= 180) { BatchBar(@"chờ lâu quá. Mở ô viết bài, chạm vào ô nội dung rồi bấm Tiếp", @[@0, @2, @3], nil); return; }
+    BatchBar(attempt < 6 ? @"đang mở ô viết bài…" : @"chạm vào ô nội dung để FBMagic dán", @[@2, @3], nil);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ BatchOpen(attempt + 1, gen); });
 }
 
 static void BatchBegin(void) {
