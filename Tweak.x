@@ -16,10 +16,27 @@ static NSArray<NSString *> *GroupList(void) {
 }
 // Cài đặt: chỉnh trong Cài đặt iOS → CopyHTPN → mục FBMagic.
 // SpringBoard chép sang <app>/tmp/CopyHTPN/settings.plist mỗi khi làm mới dữ liệu cho Facebook.
+// Crane (nhiều nick): NSHomeDirectory bị đổi → tìm ngược lên thư mục có tmp/CopyHTPN (CopyHTPN ghi vào container gốc)
+static NSString *ClientHome(void) {
+    static NSString *found;
+    if (found) return found;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray<NSString *> *starts = [NSMutableArray arrayWithObject:NSHomeDirectory()];
+    NSDictionary *env = NSProcessInfo.processInfo.environment;
+    for (NSString *k in @[ @"HOME", @"CFFIXED_USER_HOME" ]) if ([env[k] length]) [starts addObject:env[k]];
+    [starts addObject:NSTemporaryDirectory().stringByStandardizingPath.stringByDeletingLastPathComponent];
+    for (NSString *start in starts) {
+        NSString *d = start.stringByStandardizingPath;
+        for (int up = 0; up < 8 && d.pathComponents.count > 3; up++, d = d.stringByDeletingLastPathComponent)
+            if ([fm fileExistsAtPath:[d stringByAppendingPathComponent:@"tmp/CopyHTPN/settings.plist"]]) { found = d; return found; }
+    }
+    return NSHomeDirectory();
+}
+
 static NSDictionary *Settings(void) {
     static NSDictionary *cache; static CFAbsoluteTime at = 0;
     if (!cache || CFAbsoluteTimeGetCurrent() - at > 5) {
-        cache = [NSDictionary dictionaryWithContentsOfFile:[NSHomeDirectory() stringByAppendingPathComponent:@"tmp/CopyHTPN/settings.plist"]] ?: @{};
+        cache = [NSDictionary dictionaryWithContentsOfFile:[ClientHome() stringByAppendingPathComponent:@"tmp/CopyHTPN/settings.plist"]] ?: @{};
         at = CFAbsoluteTimeGetCurrent();
     }
     return cache;
