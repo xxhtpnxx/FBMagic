@@ -1,1 +1,1 @@
-{ Filter = { Bundles = ( "com.facebook.Facebook", "com.facebook.Messenger", "vn.com.vng.zingalo" ); }; }
+{ Filter = { Bundles = ( "com.facebook.Facebook", "com.facebook.Messenger" ); }; }

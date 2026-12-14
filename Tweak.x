@@ -993,7 +993,8 @@ static BOOL AppEnabled(NSString *bid) {
 }
 
 %ctor {
-    // Facebook: tích nhóm + nút đũa đăng tin. Messenger / Zalo: chỉ nút đũa để gửi căn cho khách.
+    // Facebook: tích nhóm + nút đũa đăng tin. Messenger: chỉ nút đũa để gửi căn cho khách.
+    if ([NSBundle.mainBundle.bundleIdentifier hasPrefix:@"vn.com.vng.zingalo"]) return;   // đã bỏ Zalo
     if (!AppEnabled(NSBundle.mainBundle.bundleIdentifier)) return;   // đã tắt cho app này
     BOOL fb = [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.facebook.Facebook"];
     if (fb) {
