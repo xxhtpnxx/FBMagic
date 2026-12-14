@@ -2,6 +2,7 @@
 // Bạn vẫn tự mở màn chia sẻ; tweak chỉ bấm hộ các ô và nút Lưu (tối đa 10 nhóm như FB cho phép).
 
 #import <UIKit/UIKit.h>
+#import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <dlfcn.h>
@@ -23,7 +24,11 @@ static NSDictionary *Settings(void) {
     }
     return cache;
 }
-static id Pref(NSString *k, id def) { id v = Settings()[k]; return v ?: def; }
+static id Pref(NSString *k, id def) {
+    id v = Settings()[k];
+    if (!v) { id all = Settings()[@"allPrefs"]; if ([all isKindOfClass:NSDictionary.class]) v = all[k]; }
+    return v ?: def;
+}
 #define kPickFirstN   ((int)MIN(MAX([Pref(@"fbmGroupCount", @8) intValue], 1), 10))  // tích N nhóm trên cùng
 #define kAutoSave     ([Pref(@"fbmAutoSave", @YES) boolValue])                       // tự bấm Lưu
 #define kShowDebug    ([Pref(@"fbmShowStatus", @NO) boolValue])                      // thanh trạng thái
@@ -262,6 +267,7 @@ static UIScrollView *ScrollerFor(UIWindow *win, CGRect rowFrame) {
 }
 
 static void Finish(void);
+static void BatchSaved(void);       // lượt đăng nhiều bài: đã tích nhóm + Lưu xong
 
 static void Step(void) {
     UIWindow *win = KeyWindow();
@@ -321,7 +327,7 @@ static void Finish(void) {
     LogGroups();
     if (!kAutoSave || picked == 0) {
         Debug([NSString stringWithFormat:@"đã tích %d nhóm", picked]);
-        gRunning = NO; return;
+        gRunning = NO; BatchSaved(); return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         UIWindow *w = KeyWindow();
@@ -333,6 +339,7 @@ static void Finish(void) {
         Debug(found ? [NSString stringWithFormat:@"đã tích %d nhóm, Lưu: %@", picked, ok ? @"OK" : @"lỗi"]
                     : [NSString stringWithFormat:@"đã tích %d nhóm, không thấy nút Lưu", picked]);
         gRunning = NO;
+        BatchSaved();
     });
 }
 
@@ -456,6 +463,14 @@ static NSString *const kFabPosKey = @"FBMagicFabPos";
         [NSUserDefaults.standardUserDefaults setObject:@{ @"x": @(c.x), @"dy": @(c.y - gLastKB.origin.y) } forKey:kFabPosKey];
     }
 }
+// Giữ cây đũa: lượt đăng nhiều bài (CopyHTPN · MVFBBatch)
++ (void)longPress:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    [[UIImpactFeedbackGenerator new] impactOccurred];
+    if (!NSClassFromString(@"MVFBBatch")) { ToastErr(@"cần CopyHTPN bản có Đăng liền nhiều bài"); return; }
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"MVFBBatchRequest" object:nil];
+}
+
 + (void)tap {
     [[UIImpactFeedbackGenerator new] impactOccurred];
     if (!NSClassFromString(@"MVFBPicker")) { ToastErr(@"chưa cài CopyHTPN bản có FBMagic"); return; }
@@ -484,6 +499,9 @@ static void ShowFab(CGRect kb) {
         [b setImage:[UIImage systemImageNamed:@"wand.and.stars"] forState:UIControlStateNormal];
         b.tintColor = UIColor.whiteColor;
         [b addTarget:[FBMagicFab class] action:@selector(tap) forControlEvents:UIControlEventTouchUpInside];
+        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:[FBMagicFab class] action:@selector(longPress:)];
+        lp.minimumPressDuration = 0.6;
+        [b addGestureRecognizer:lp];
         [b addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:[FBMagicFab class] action:@selector(pan:)]];
         gFabWindow.rootViewController = [UIViewController new];
         gFabWindow.rootViewController.view.backgroundColor = UIColor.clearColor;
@@ -616,6 +634,258 @@ static void SetupFab(void) {
     CFNotificationCenterAddObserver(dc, NULL, OnPasted, CFSTR("com.htpn.copyhtpn/paste"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 }
 
+// ============================================================================
+// Đăng liền nhiều bài: mở ô viết bài -> CopyHTPN dán căn -> tích nhóm + Lưu -> CHỜ BẠN BẤM ĐĂNG
+// -> nghỉ ngẫu nhiên -> căn tiếp. Tweak không bao giờ tự bấm Đăng.
+// ============================================================================
+typedef NS_ENUM(NSInteger, FBMBatchStep) { BIdle, BOpening, BPasting, BWaitPost, BResting };
+static FBMBatchStep gB = BIdle;
+static NSInteger gBIdx = 0, gBTotal = 0, gBPosted = 0;
+static NSString *gBTitle, *gBNext;
+static NSTimer *gBTimer;
+static NSUInteger gBGen = 0;
+static UIWindow *gBWin;
+static UILabel *gBLabel;
+static UIStackView *gBButtons;
+static void BatchBegin(void);
+
+@interface FBMBatchUI : NSObject
+@end
+@implementation FBMBatchUI
++ (void)go:(UIButton *)b {
+    switch (b.tag) {
+        case 1: [gBTimer invalidate]; gBTimer = nil;                                // Tiếp
+            if (gB == BWaitPost) { gB = BResting; gBPosted++; [[NSNotificationCenter defaultCenter] postNotificationName:@"MVFBBatchPosted" object:nil]; }
+            else if (gB == BResting) BatchBegin();
+            else if (gB == BOpening) { gB = BPasting; [[NSNotificationCenter defaultCenter] postNotificationName:@"MVFBBatchPasteNext" object:nil]; }
+            else if (gB == BPasting) { gB = BWaitPost; }
+            break;
+        case 2: [gBTimer invalidate]; gBTimer = nil; gB = BResting;                 // Bỏ qua căn
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"MVFBBatchSkip" object:nil]; break;
+        case 3: [gBTimer invalidate]; gBTimer = nil;                                // Dừng
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"MVFBBatchStop" object:nil]; break;
+    }
+}
+@end
+
+static UIButton *BatchBtn(NSString *t, NSInteger tag, UIColor *bg) {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:[NSString stringWithFormat:@"  %@  ", t] forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    [b.heightAnchor constraintEqualToConstant:32].active = YES;
+    [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    b.backgroundColor = bg;
+    b.layer.cornerRadius = 8;
+    b.tag = tag;
+    [b addTarget:[FBMBatchUI class] action:@selector(go:) forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+
+// Thanh trên cùng: dòng trạng thái + nút (0 = Tiếp, 2 = Bỏ qua, 3 = Dừng)
+static void BatchBar(NSString *msg, NSArray<NSNumber *> *buttons, NSString *nextTitle) {
+    UIWindowScene *scene = nil;
+    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes)
+        if ([sc isKindOfClass:UIWindowScene.class] && (!scene || sc.activationState == UISceneActivationStateForegroundActive)) scene = (UIWindowScene *)sc;
+    if (!scene) return;
+    if (gBWin && gBWin.windowScene != scene) { gBWin.hidden = YES; gBWin = nil; }
+    if (!gBWin) {
+        gBWin = [[FBMagicFabWindow alloc] initWithWindowScene:scene];
+        gBWin.windowLevel = UIWindowLevelAlert + 50;
+        gBWin.backgroundColor = UIColor.clearColor;
+        UIViewController *root = [UIViewController new];
+        root.view.backgroundColor = [UIColor colorWithRed:0.06 green:0.09 blue:0.16 alpha:0.95];
+        root.view.layer.cornerRadius = 14;
+        gBWin.rootViewController = root;
+        gBLabel = [UILabel new];
+        gBLabel.numberOfLines = 2;
+        gBLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+        gBLabel.textColor = UIColor.whiteColor;
+        gBButtons = [UIStackView new];
+        gBButtons.spacing = 8;
+        UIStackView *st = [[UIStackView alloc] initWithArrangedSubviews:@[gBLabel, gBButtons]];
+        st.axis = UILayoutConstraintAxisVertical;
+        st.spacing = 8;
+        st.alignment = UIStackViewAlignmentLeading;
+        st.translatesAutoresizingMaskIntoConstraints = NO;
+        [root.view addSubview:st];
+        [NSLayoutConstraint activateConstraints:@[
+            [st.topAnchor constraintEqualToAnchor:root.view.topAnchor constant:10],
+            [st.leadingAnchor constraintEqualToAnchor:root.view.leadingAnchor constant:12],
+            [st.trailingAnchor constraintEqualToAnchor:root.view.trailingAnchor constant:-12] ]];
+    }
+    NSString *head = gBTotal ? [NSString stringWithFormat:@"FBMagic · Căn %ld/%ld", (long)MIN(gBIdx + 1, gBTotal), (long)gBTotal] : @"FBMagic";
+    gBLabel.text = [NSString stringWithFormat:@"%@ · %@%@", head, msg, nextTitle.length ? [@"\nTiếp: " stringByAppendingString:nextTitle] : @""];
+    for (UIView *v in gBButtons.arrangedSubviews) [v removeFromSuperview];
+    for (NSNumber *n in buttons) {
+        NSInteger k = n.integerValue;
+        UIColor *bg = k == 3 ? [UIColor colorWithRed:0.6 green:0.11 blue:0.11 alpha:1] : k == 2 ? [UIColor colorWithWhite:0.3 alpha:1] : [UIColor colorWithRed:0.15 green:0.39 blue:0.92 alpha:1];
+        NSString *t = k == 3 ? @"Dừng" : k == 2 ? @"Bỏ qua căn" : (gB == BWaitPost ? @"Đã đăng → Tiếp" : @"Tiếp ngay");
+        [gBButtons addArrangedSubview:BatchBtn(t, k == 0 ? 1 : k, bg)];
+    }
+    CGFloat W = scene.coordinateSpace.bounds.size.width;
+    CGFloat top = scene.statusBarManager.statusBarFrame.size.height + 4;
+    gBWin.frame = CGRectMake(8, top, W - 16, buttons.count ? 92 : 56);
+    gBWin.hidden = NO;
+}
+
+static void BatchHide(void) { gBWin.hidden = YES; }
+
+// Tìm ô "viết bài" trên trang nhóm rồi chạm vào; đã có ô đang gõ thì dán luôn
+static void BatchOpen(int attempt, NSUInteger gen) {
+    if (gen != gBGen || gB != BOpening) return;
+    UIWindow *win = KeyWindow();
+    NSMutableArray *all = [NSMutableArray array];
+    if (win) Walk(win, all, 0);
+    gFirstResponder = nil;
+    [[UIApplication sharedApplication] sendAction:@selector(fbm_findFR:) to:nil from:nil forEvent:nil];
+    BOOL typing = gFirstResponder && [gFirstResponder conformsToProtocol:@protocol(UITextInput)];
+    if (typing) {
+        gB = BPasting;
+        BatchBar(@"đang dán chữ + ảnh…", @[@2, @3], nil);
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"MVFBBatchPasteNext" object:nil];
+        NSUInteger g2 = gBGen;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(70 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (g2 == gBGen && gB == BPasting) BatchBar(@"chưa tích được nhóm. Làm tay rồi bấm Tiếp", @[@0, @2, @3], nil);
+        });
+        return;
+    }
+    id entry = FindLabel(all, @[ @"Bạn viết gì đi", @"Viết gì đó", @"Tạo bài viết công khai", @"Bạn đang nghĩ gì" ], NO);
+    if (entry && attempt < 8) Tap(entry, win, NO);
+    if (attempt >= 8) { BatchBar(@"không mở được ô viết bài. Mở tay, chạm vào ô nội dung rồi bấm Tiếp", @[@0, @2, @3], nil); return; }
+    BatchBar(@"đang mở ô viết bài…", @[@2, @3], nil);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ BatchOpen(attempt + 1, gen); });
+}
+
+static void BatchBegin(void) {
+    [gBTimer invalidate]; gBTimer = nil;
+    gB = BOpening;
+    BatchOpen(0, ++gBGen);
+}
+
+// Đã tích nhóm + Lưu: chờ bạn bấm Đăng. Màn soạn (có nút "Đăng") đóng lại = đã đăng.
+static void BatchSaved(void) {
+    if (gB != BPasting) return;
+    gB = BWaitPost;
+    BatchBar(@"đã dán + tích nhóm → xem lại rồi BẤM ĐĂNG", @[@0, @2, @3], gBNext);
+    __block int seen = 0, gone = 0;
+    [gBTimer invalidate];
+    gBTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+        if (gB != BWaitPost) { [t invalidate]; return; }
+        UIWindow *win = KeyWindow();
+        NSMutableArray *all = [NSMutableArray array];
+        if (win) Walk(win, all, 0);
+        BOOL composer = FindLabel(all, @[ @"Đăng" ], YES) != nil;
+        if (composer) { seen++; gone = 0; return; }
+        if (seen && ++gone >= 2) {                                   // màn soạn đã đóng sau khi bạn bấm Đăng
+            [t invalidate]; gBTimer = nil;
+            gB = BResting; gBPosted++;
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"MVFBBatchPosted" object:nil];
+        }
+    }];
+}
+
+static void BatchRest(void) {
+    NSInteger lo = MAX([Pref(@"fbmBatchWaitMin", @30) integerValue], 5), hi = MAX([Pref(@"fbmBatchWaitMax", @90) integerValue], lo);
+    __block NSInteger left = lo + arc4random_uniform((uint32_t)(hi - lo + 1));
+    NSString *done = [NSString stringWithFormat:@"✓ đã đăng %ld", (long)gBPosted];
+    BatchBar([NSString stringWithFormat:@"%@ · nghỉ %ld giây", done, (long)left], @[@0, @2, @3], gBTitle);
+    [gBTimer invalidate];
+    gBTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+        if (gB != BResting) { [t invalidate]; return; }
+        if (--left <= 0) { [t invalidate]; gBTimer = nil; BatchBegin(); return; }
+        BatchBar([NSString stringWithFormat:@"%@ · nghỉ %ld giây", done, (long)left], @[@0, @2, @3], gBTitle);
+    }];
+}
+
+// Trạng thái từ CopyHTPN (MVFBBatch.m)
+static void BatchState(NSNotification *n) {
+    NSDictionary *s = n.userInfo;
+    gBTotal = [s[@"total"] integerValue];
+    gBIdx = [s[@"index"] integerValue];
+    gBTitle = s[@"title"]; gBNext = s[@"next"];
+    if ([s[@"done"] boolValue]) {
+        [gBTimer invalidate]; gBTimer = nil;
+        gB = BIdle; gBGen++;
+        BatchBar([NSString stringWithFormat:@"xong lượt: đã đăng %ld/%ld căn", (long)[s[@"posted"] integerValue], (long)gBTotal], @[], nil);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gB == BIdle) BatchHide(); });
+        return;
+    }
+    if (![s[@"active"] boolValue]) return;
+    if (gB == BIdle) { gBPosted = 0; BatchBegin(); return; }            // căn đầu: ô viết bài thường đang mở sẵn
+    if (gB == BResting) BatchRest();                                    // sau khi đăng / bỏ qua: nghỉ rồi căn tiếp
+}
+
+// ---- Nhắc giờ đăng: thông báo theo giờ đặt + hỏi khi mở Facebook trong 30 phút sau giờ đó ----
+static NSArray<NSNumber *> *BatchTimes(void) {                          // phút trong ngày
+    NSMutableArray *out = [NSMutableArray array];
+    NSString *raw = [Pref(@"fbmBatchTimes", @"") description];
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"(\\d{1,2})\\s*[:hH.]\\s*(\\d{0,2})" options:0 error:nil];
+    for (NSTextCheckingResult *m in [re matchesInString:raw options:0 range:NSMakeRange(0, raw.length)]) {
+        NSInteger h = [[raw substringWithRange:[m rangeAtIndex:1]] integerValue];
+        NSRange mr = [m rangeAtIndex:2];
+        NSInteger mi = mr.length ? [[raw substringWithRange:mr] integerValue] : 0;
+        if (h < 24 && mi < 60) [out addObject:@(h * 60 + mi)];
+    }
+    return out;
+}
+
+static void BatchSchedule(void) {
+    UNUserNotificationCenter *c = UNUserNotificationCenter.currentNotificationCenter;
+    NSArray *times = BatchTimes();
+    [c getPendingNotificationRequestsWithCompletionHandler:^(NSArray<UNNotificationRequest *> *reqs) {
+        NSMutableArray *old = [NSMutableArray array];
+        for (UNNotificationRequest *r in reqs) if ([r.identifier hasPrefix:@"fbmagic.batch."]) [old addObject:r.identifier];
+        [c removePendingNotificationRequestsWithIdentifiers:old];
+        for (NSNumber *t in times) {
+            NSDateComponents *dc = [NSDateComponents new];
+            dc.hour = t.integerValue / 60; dc.minute = t.integerValue % 60;
+            UNMutableNotificationContent *ct = [UNMutableNotificationContent new];
+            ct.title = @"FBMagic · Đến giờ đăng";
+            ct.body = @"Mở Facebook để bắt đầu lượt đăng nhiều bài (bạn vẫn tự bấm Đăng).";
+            ct.sound = UNNotificationSound.defaultSound;
+            UNNotificationRequest *r = [UNNotificationRequest requestWithIdentifier:[NSString stringWithFormat:@"fbmagic.batch.%@", t]
+                content:ct trigger:[UNCalendarNotificationTrigger triggerWithDateMatchingComponents:dc repeats:YES]];
+            [c addNotificationRequest:r withCompletionHandler:nil];
+        }
+    }];
+}
+
+static UIViewController *BatchTopVC(void) {
+    UIViewController *vc = KeyWindow().rootViewController;
+    while (vc.presentedViewController && !vc.presentedViewController.isBeingDismissed) vc = vc.presentedViewController;
+    return vc;
+}
+
+static void BatchMaybePrompt(void) {
+    if (gB != BIdle) return;
+    NSDateComponents *now = [NSCalendar.currentCalendar components:NSCalendarUnitHour | NSCalendarUnitMinute fromDate:[NSDate date]];
+    NSInteger cur = now.hour * 60 + now.minute;
+    for (NSNumber *t in BatchTimes()) {
+        if (cur < t.integerValue || cur > t.integerValue + 30) continue;
+        NSDateFormatter *f = [NSDateFormatter new]; f.dateFormat = @"yyyy-MM-dd";
+        NSString *key = [NSString stringWithFormat:@"%@ %@", [f stringFromDate:[NSDate date]], t];
+        if ([[NSUserDefaults.standardUserDefaults stringForKey:@"FBMBatchPrompted"] isEqualToString:key]) return;
+        [NSUserDefaults.standardUserDefaults setObject:key forKey:@"FBMBatchPrompted"];
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"FBMagic · Đến giờ đăng %ld:%02ld", (long)(t.integerValue / 60), (long)(t.integerValue % 60)]
+            message:@"Bắt đầu lượt đăng nhiều bài? Mở nhóm cần đăng trước, FBMagic dán sẵn, bạn bấm Đăng." preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"Để sau" style:UIAlertActionStyleCancel handler:nil]];
+        [a addAction:[UIAlertAction actionWithTitle:@"Chọn căn" style:UIAlertActionStyleDefault handler:^(id _) {
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"MVFBBatchRequest" object:nil];
+        }]];
+        [BatchTopVC() presentViewController:a animated:YES completion:nil];
+        return;
+    }
+}
+
+static void SetupBatch(void) {
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserverForName:@"FBMBatchState" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { BatchState(n); }];
+    [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+        BatchSchedule();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ BatchMaybePrompt(); });
+    }];
+}
+
 %ctor {
     // Facebook: tích nhóm + nút đũa đăng tin. Messenger / Zalo: chỉ nút đũa để gửi căn cho khách.
     BOOL fb = [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.facebook.Facebook"];
@@ -624,5 +894,5 @@ static void SetupFab(void) {
         %init(FBOnly2);
         EnableAutomationAX();
     }
-    dispatch_async(dispatch_get_main_queue(), ^{ SetupFab(); });
+    dispatch_async(dispatch_get_main_queue(), ^{ SetupFab(); if (fb) SetupBatch(); });
 }

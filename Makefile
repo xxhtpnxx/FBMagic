@@ -8,4 +8,5 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = FBMagic
 FBMagic_FILES = Tweak.x
 FBMagic_CFLAGS = -fobjc-arc
+FBMagic_FRAMEWORKS = UIKit UserNotifications
 include $(THEOS_MAKE_PATH)/tweak.mk
