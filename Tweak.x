@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <dlfcn.h>
+#import <notify.h>
 
 // ===== CẤU HÌNH =====
 static NSArray<NSString *> *GroupList(void) {
@@ -979,8 +980,21 @@ static void SetupBatch(void) {
     }];
 }
 
+// Công tắc trong CopyHTPN (Cài đặt → mục FBMagic → Bật trong ứng dụng): tắt app nào thì FBMagic không chạy ở đó
+static BOOL AppEnabled(NSString *bid) {
+    int bit = [bid isEqualToString:@"com.facebook.Facebook"] ? 1 : [bid isEqualToString:@"com.facebook.Messenger"] ? 2 : [bid hasPrefix:@"vn.com.vng.zingalo"] ? 4 : 0;
+    if (!bit) return YES;
+    int tok = 0; uint64_t v = 0;
+    if (notify_register_check("com.htpn.fbmagic/apps", &tok) == NOTIFY_STATUS_OK) { notify_get_state(tok, &v); notify_cancel(tok); }
+    if (v & (1ULL << 8)) return !(v & (uint64_t)bit);
+    // CopyHTPN chưa gửi trạng thái (SpringBoard vừa khởi động): đọc bản cài đặt đã chép vào app
+    NSString *key = bit == 1 ? @"fbmAppFacebook" : bit == 2 ? @"fbmAppMessenger" : @"fbmAppZalo";
+    return [Pref(key, @YES) boolValue];
+}
+
 %ctor {
     // Facebook: tích nhóm + nút đũa đăng tin. Messenger / Zalo: chỉ nút đũa để gửi căn cho khách.
+    if (!AppEnabled(NSBundle.mainBundle.bundleIdentifier)) return;   // đã tắt cho app này
     BOOL fb = [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.facebook.Facebook"];
     if (fb) {
         %init(FBOnly);
