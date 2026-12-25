@@ -52,9 +52,11 @@ static id Pref(NSString *k, id def) {
 #define kShowDebug    ([Pref(@"fbmShowStatus", @NO) boolValue])                      // thanh trạng thái
 #define kFabEnabled   ([Pref(@"fbmEnabled", @YES) boolValue])                        // nút đũa
 #define kPasteDelay   ([Pref(@"fbmPasteDelay", @3.5) doubleValue])                   // chờ sau lần dán cuối
-static NSString *const kScreenTitle = @"Thêm nhóm";
-static NSString *const kSaveTitle   = @"Lưu";
-static NSString *const kRowMarker   = @"Lần truy cập gần nhất";
+// Facebook hay đổi chữ giữa các bản: mỗi mục có nhiều cách gọi (so khớp không dấu)
+static NSArray<NSString *> *ScreenTitles(void) { return @[ @"Thêm nhóm", @"Chọn nhóm", @"Đăng lên nhóm", @"Chia sẻ lên nhóm", @"Add groups", @"Select groups" ]; }
+static NSArray<NSString *> *SaveTitles(void)   { return @[ @"Lưu", @"Xong", @"Save", @"Done" ]; }
+static NSArray<NSString *> *RowMarkers(void)   { return @[ @"Lần truy cập gần nhất", @"Truy cập gần nhất", @"Lần truy cập", @"Hoạt động gần nhất", @"Last visited" ]; }
+static NSArray<NSString *> *RowMarkers2(void)  { return @[ @"thành viên", @"members", @"Nhóm Công khai", @"Nhóm Riêng tư", @"Public group", @"Private group" ]; }   // dự phòng
 // ====================
 
 // --- Ép Facebook dựng cây accessibility (nhãn chữ cho từng ô). FB chỉ dựng khi nghĩ VoiceOver đang bật.
@@ -238,13 +240,23 @@ static int gScrolls = 0;
 static int Limit(void) { return kPickFirstN > 0 ? MIN(kPickFirstN, 10) : 10; }
 
 // Trả về các dòng nhóm đang hiện: [{name, el, f}] xếp từ trên xuống
+static NSArray<NSDictionary *> *ScanRowsWith(UIWindow *win, NSArray<NSString *> *markers);
 static NSArray<NSDictionary *> *ScanRows(UIWindow *win) {
+    NSArray *r = ScanRowsWith(win, RowMarkers());
+    return r.count ? r : ScanRowsWith(win, RowMarkers2());
+}
+static NSArray<NSDictionary *> *ScanRowsWith(UIWindow *win, NSArray<NSString *> *markers) {
     NSMutableArray *all = [NSMutableArray array];
     Walk(win, all, 0);
     NSMutableArray *rows = [NSMutableArray array];
     for (id el in all) {
         NSString *raw = Label(el);
-        NSRange m = [raw rangeOfString:kRowMarker options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch];
+        if (raw.length > 400) continue;
+        NSRange m = NSMakeRange(NSNotFound, 0);
+        for (NSString *mk in markers) {
+            m = [raw rangeOfString:mk options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch];
+            if (m.location != NSNotFound) break;
+        }
         if (m.location == NSNotFound) continue;
         NSCharacterSet *trim = [NSCharacterSet characterSetWithCharactersInString:@" ,.·\n"];
         // Khóa nhận diện = tên GIỮ NGUYÊN hoa/thường + dòng "lần truy cập", vì có nhóm trùng tên
@@ -366,9 +378,12 @@ static void Finish(void) {
         UIWindow *w = KeyWindow();
         NSMutableArray *all = [NSMutableArray array];
         Walk(w, all, 0);
-        NSString *save = Norm(kSaveTitle);
         BOOL ok = NO, found = NO;
-        for (id el in all) if ([Norm(Label(el)) isEqualToString:save]) { found = YES; ok = Tap(el, w, NO); break; }
+        for (NSString *s in SaveTitles()) {
+            NSString *save = Norm(s);
+            for (id el in all) if ([Norm(Label(el)) isEqualToString:save]) { found = YES; ok = Tap(el, w, NO); break; }
+            if (found) break;
+        }
         Debug(found ? [NSString stringWithFormat:@"đã tích %d nhóm, Lưu: %@", picked, ok ? @"OK" : @"lỗi"]
                     : [NSString stringWithFormat:@"đã tích %d nhóm, không thấy nút Lưu", picked]);
         gRunning = NO;
@@ -382,9 +397,10 @@ static void Tick(void) {
     if (!win) return;
     NSMutableArray *all = [NSMutableArray array];
     Walk(win, all, 0);
-    NSString *title = Norm(kScreenTitle);
     BOOL onScreen = NO;
-    for (id el in all) if ([Norm(Label(el)) isEqualToString:title]) { onScreen = YES; break; }
+    NSMutableSet *titles = [NSMutableSet set];
+    for (NSString *t in ScreenTitles()) [titles addObject:Norm(t)];
+    for (id el in all) if ([titles containsObject:Norm(Label(el))]) { onScreen = YES; break; }
     if (!onScreen) { gDone = NO; return; }
     if (gDone) return;
     if (!ScanRows(win).count) return;          // danh sách chưa dựng xong
@@ -416,11 +432,13 @@ static void StartWatch(void) {
 
 // Dấu hiệu cố định của màn "Thêm nhóm": ô tìm kiếm có chữ mờ "Tìm kiếm nhóm".
 // Khi ô này xuất hiện trên màn hình thì mới bắt đầu dò.
-static NSString *const kSearchHint = @"Tìm kiếm nhóm";
-
 static BOOL IsGroupSearch(UITextField *tf) {
     NSString *ph = tf.placeholder ?: tf.attributedPlaceholder.string;
-    return ph.length && [Norm(ph) containsString:Norm(kSearchHint)];
+    if (!ph.length) { @try { ph = tf.accessibilityLabel; } @catch (__unused id e) {} }
+    if (!ph.length) return NO;
+    NSString *n = Norm(ph);
+    for (NSString *h in @[ @"Tìm kiếm nhóm", @"Tìm nhóm", @"Search groups", @"Search for groups" ]) if ([n containsString:Norm(h)]) return YES;
+    return NO;
 }
 
 static void CheckField(UITextField *tf) {
@@ -515,6 +533,50 @@ static NSString *const kFabPosKey = @"FBMagicFabPos";
     [[NSNotificationCenter defaultCenter] postNotificationName:@"MVFBBatchRequest" object:nil];
 }
 
+// Chẩn đoán: chép tên màn, ô nhập, nhãn chữ trên màn hình vào bộ nhớ tạm để gửi cho người sửa
++ (void)diag:(UITapGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateEnded) return;
+    VOKeepAlive();
+    [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIWindow *win = KeyWindow();
+        NSMutableString *o = [NSMutableString stringWithFormat:@"FBMagic chẩn đoán · FB %@\n",
+            [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"?"];
+        UIViewController *vc = win.rootViewController;
+        while (vc) {
+            [o appendFormat:@"VC: %@\n", NSStringFromClass(vc.class)];
+            UIViewController *n = vc.presentedViewController;
+            if (!n && [vc isKindOfClass:UINavigationController.class]) n = ((UINavigationController *)vc).topViewController;
+            if (!n && [vc isKindOfClass:UITabBarController.class]) n = ((UITabBarController *)vc).selectedViewController;
+            if (n == vc) break;
+            vc = n;
+        }
+        NSMutableArray *all = [NSMutableArray array];
+        if (win) Walk(win, all, 0);
+        NSMutableSet *seen = [NSMutableSet set];
+        int n = 0;
+        for (id el in all) {
+            if ([el isKindOfClass:UITextField.class]) {
+                UITextField *tf = el;
+                [o appendFormat:@"[ô nhập %@] %@\n", NSStringFromClass(tf.class), tf.placeholder ?: tf.attributedPlaceholder.string ?: @""];
+                continue;
+            }
+            NSString *l = [Label(el) stringByReplacingOccurrencesOfString:@"\n" withString:@" ⏎ "];
+            if (!l.length || [seen containsObject:l]) continue;
+            [seen addObject:l];
+            if (l.length > 140) l = [[l substringToIndex:140] stringByAppendingString:@"…"];
+            UIAccessibilityTraits t = 0;
+            @try { t = [el accessibilityTraits]; } @catch (__unused id e) {}
+            CGRect f = AXFrame(el);
+            [o appendFormat:@"%@%@ y%.0f · %@\n", (t & UIAccessibilityTraitButton) ? @"🔘" : @"", (t & UIAccessibilityTraitSelected) || IsChecked(el) ? @"✅" : @"",
+                f.origin.y, l];
+            if (++n >= 160) break;
+        }
+        UIPasteboard.generalPasteboard.string = o;
+        ToastErr([NSString stringWithFormat:@"đã chép chẩn đoán (%d dòng) — dán gửi Claude", n]);
+    });
+}
+
 + (void)tap {
     VOKeepAlive();
     [[UIImpactFeedbackGenerator new] impactOccurred];
@@ -548,6 +610,9 @@ static void ShowFab(CGRect kb) {
         lp.minimumPressDuration = 0.6;
         [b addGestureRecognizer:lp];
         [b addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:[FBMagicFab class] action:@selector(pan:)]];
+        UITapGestureRecognizer *two = [[UITapGestureRecognizer alloc] initWithTarget:[FBMagicFab class] action:@selector(diag:)];
+        two.numberOfTouchesRequired = 2;                 // chạm 2 ngón vào cây đũa: chép chẩn đoán màn hình
+        [b addGestureRecognizer:two];
         gFabWindow.rootViewController = [UIViewController new];
         gFabWindow.rootViewController.view.backgroundColor = UIColor.clearColor;
         [gFabWindow.rootViewController.view addSubview:b];
@@ -593,7 +658,12 @@ static void OpenGroups(int attempt) {
         }
     }
     id btn = FindLabel(all, OpenGroupLabels(), NO);
-    if (btn && Tap(btn, win, NO)) { Toast(@"đã dán, đang mở Thêm nhóm"); return; }   // UITextField hook lo phần tích
+    if (btn && Tap(btn, win, NO)) {
+        Toast(@"đã dán, đang mở Thêm nhóm");
+        gDone = NO;                                   // không chờ ô tìm kiếm: tự quét màn Thêm nhóm luôn
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ StartWatch(); });
+        return;
+    }
     if (attempt < 4) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ OpenGroups(attempt + 1); });
         return;
