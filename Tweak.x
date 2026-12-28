@@ -236,6 +236,7 @@ static BOOL gRunning = NO, gDone = NO;
 static NSMutableArray<NSString *> *gSeen;     // tên nhóm theo thứ tự trong danh sách
 static NSMutableSet<NSString *> *gTapped;
 static int gScrolls = 0;
+static NSMutableDictionary<NSString *, NSNumber *> *gRetry;   // số lần tích lại từng nhóm
 
 static int Limit(void) { return kPickFirstN > 0 ? MIN(kPickFirstN, 10) : 10; }
 
@@ -320,6 +321,24 @@ static void Step(void) {
 
     for (NSDictionary *r in rows) if (![gSeen containsObject:r[@"name"]]) [gSeen addObject:r[@"name"]];
 
+    // Kiểm tra lại nhóm vừa tích: FB hay dựng lại danh sách ngay sau lần tích đầu (chèn hàng "Chia sẻ lên"),
+    // cú bấm rơi vào lúc đang dựng thì bị mất -> nhóm đó chưa được tích thì bấm lại (tối đa 2 lần)
+    BOOL canDetect = NO;
+    for (NSDictionary *r in rows) if ([gTapped containsObject:r[@"name"]] && IsChecked(r[@"el"])) { canDetect = YES; break; }
+    if (canDetect) {
+        for (NSDictionary *r in rows) {
+            NSString *name = r[@"name"];
+            if (![gTapped containsObject:name] || IsChecked(r[@"el"])) continue;
+            int tries = [gRetry[name] intValue];
+            if (tries >= 2) continue;
+            gRetry[name] = @(tries + 1);
+            Tap(r[@"el"], win, YES);
+            Debug([NSString stringWithFormat:@"tích lại nhóm bị sót (%d)", tries + 1]);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ Step(); });
+            return;
+        }
+    }
+
     if ((int)gTapped.count < Limit()) {
         for (NSDictionary *r in rows) {
             NSString *name = r[@"name"];
@@ -327,7 +346,9 @@ static void Step(void) {
             [gTapped addObject:name];
             if (!IsChecked(r[@"el"])) Tap(r[@"el"], win, YES);
             Debug([NSString stringWithFormat:@"đang tích %lu/%d", (unsigned long)gTapped.count, Limit()]);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ Step(); });
+            // lần tích đầu FB dựng lại cả danh sách: chờ lâu hơn cho xong rồi mới bấm tiếp
+            double wait = gTapped.count == 1 ? 0.9 : 0.5;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ Step(); });
             return;
         }
     }
@@ -407,6 +428,7 @@ static void Tick(void) {
     gDone = YES; gRunning = YES;
     gSeen = [NSMutableArray array];
     gTapped = [NSMutableSet set];
+    gRetry = [NSMutableDictionary dictionary];
     gScrolls = 0;
     Debug(@"bắt đầu tích");
     Step();
